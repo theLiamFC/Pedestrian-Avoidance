@@ -1,4 +1,10 @@
 import numpy as np
+from dataclasses import dataclass
+
+# Dataclass to store an occupancy grid over time
+@dataclass
+class GridTrajectory:
+    trajectory: np.ndarray
 
 class OccupancyGrid:
     def __init__(self, width, height, cell_size):
