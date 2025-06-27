@@ -1,9 +1,3 @@
-# TODO
-- create path planning algorithm for robot
-- consider dynamics of robot
-    - how do you implement differentiable controls
-      ie the robot cannot turn 180 degrees in one time step
-
 # GOALS
 1. Implement basic robot dynamics
 2. Implement basic path planning
@@ -19,6 +13,7 @@
     - Noisy paths
     - Randomly changing velocities
     - Maybe take trajectories from a real dataset
+8. Optimize for real runtime
 
 # THOUGHTS
 - Consider frequency of different algorithms, path planning might be more computationally intensive and want to run it slower. Maybe it can be flagged though to trigger a new path if it is discovered that a pedestrian might intersect with path

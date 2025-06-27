@@ -8,13 +8,14 @@ class PedestrianSnapshot:
     velocities: np.ndarray
 
 class PedestrianSim:
-    def __init__(self, num_pedestrians=100, width=10, height=10, seed=None):
+    def __init__(self, num_pedestrians=20, width=10, height=10, seed=None):
         np.random.seed(seed)
         self.num_pedestrians = num_pedestrians
         self.width = width # meters
         self.height = height # meters
+        self.speed = 0.5
         self.pedestrians = np.random.rand(num_pedestrians, 2) * np.array([width, height])
-        self.velocities = np.random.rand(num_pedestrians, 2) * 0.2 - 0.1  # Random initial velocities
+        self.velocities = np.random.rand(num_pedestrians, 2) * self.speed - self.speed / 2  # Random initial velocities
 
     def update(self):
         self.pedestrians += self.velocities
@@ -27,9 +28,9 @@ class PedestrianSim:
 
     def simulate(self, steps=100):
         pedestrian_positions = np.zeros((steps, self.num_pedestrians, 2))
-        for _ in range(steps):
+        for i in range(steps):
             self.update()
-            pedestrian_positions[_] = self.pedestrians.copy()
+            pedestrian_positions[i] = self.pedestrians.copy()
 
         return pedestrian_positions
     
