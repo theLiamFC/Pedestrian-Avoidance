@@ -1,5 +1,4 @@
 import numpy as np
-from src.occupancy_grid import GridTrajectory
 from queue import PriorityQueue
 
 class PathPlanner:
@@ -7,18 +6,45 @@ class PathPlanner:
         self.cell_size = cell_size
         self.start = None
         self.goal = None
+
         self.success = False
-    
-    def _is_at_goal(self, position, tolerance=None):
-        """Check if position is at goal within tolerance"""
-        if tolerance is None:
-            tolerance = self.cell_size * 0.1  # 10% of cell size
+
+    def astar(self, map, start, goal):
+        self.map = map
+        self.start = tuple(np.round(np.array(start) / self.cell_size).astype(int))
+        self.goal = tuple(np.round(np.array(goal) / self.cell_size).astype(int))
+
+        trace, costs = self._astar_cell()
+
+        path_m = self._reconstruct_path(trace) * self.cell_size
+        trace_m, costs_m = self._cell2meter(trace, costs)
+
+        return path_m, trace_m, costs_m
+
+    def _cell2meter(self, trace, costs):
+        trace_m = {}
+        costs_m = {}
         
-        distance = np.linalg.norm(np.array(position) - np.array(self.goal))
+        for key, value in trace.items():
+            if key is not None:
+                key_m = (key[0] * self.cell_size, key[1] * self.cell_size)
+            else:
+                key_m = None
+                
+            if value is not None:
+                value_m = (value[0] * self.cell_size, value[1] * self.cell_size)
+            else:
+                value_m = None
+                
+            trace_m[key_m] = value_m
+        
+        for key, cost in costs.items():
+            key_m = (key[0] * self.cell_size, key[1] * self.cell_size)
+            costs_m[key_m] = cost  # Cost values remain the same
+        
+        return trace_m, costs_m
 
-        return distance <= tolerance
-
-    def _get_neighbors(self, position, o_grid, t):
+    def _get_neighbors(self, position, t):
         neighbors = []
         directions = [
             (-1, 1), (0, 1), (1, 1),
@@ -27,24 +53,22 @@ class PathPlanner:
         ]
 
         for (dx, dy) in directions:
-            new_neighbor = np.array(position) + np.array([dx, dy]) * self.cell_size
+            new_neighbor = np.array(position) + np.array([dx, dy])
 
-            if (0 <= new_neighbor[0] <= o_grid.width and 0 <= new_neighbor[1] <= o_grid.height):
-                if o_grid.get_cell(new_neighbor[0], new_neighbor[1], t) == 0:
+            if (0 <= new_neighbor[0] < self.map.width_cells and 0 <= new_neighbor[1] < self.map.height_cells):
+                if self.map.grid[int(new_neighbor[0]), int(new_neighbor[1]), t] == 0:
                     neighbors.append(tuple(new_neighbor))
 
         return neighbors
     
     def _get_cost(self, a, b):
         return np.linalg.norm(np.array(a) - np.array(b))
-
-    def astar(self, o_grid, start, goal):
+    
+    def _astar_cell(self):
         self.success = False
-        self.start = start
-        self.goal = goal
         
         frontier = PriorityQueue()
-        frontier.put((0, start, 0))  # (priority, position, time)
+        frontier.put((0, self.start, 0))  # (priority, position, time)
         
         trace = {}
         costs = {}
@@ -57,14 +81,14 @@ class PathPlanner:
         while not frontier.empty():
             _, current, current_time = frontier.get()
             
-            if self._is_at_goal(current):
+            if current == self.goal:
                 self.success = True
                 break
             
             # Use actual time step instead of cost-based calculation
-            next_time = min(current_time + 1, o_grid.steps - 1)
+            next_time = min(current_time + 1, self.map.steps - 1)
             
-            for new_neighbor in self._get_neighbors(current, o_grid, next_time):
+            for new_neighbor in self._get_neighbors(current, next_time):
                 new_cost = costs[current] + self._get_cost(current, new_neighbor)
                 new_time = next_time
                 
@@ -77,7 +101,7 @@ class PathPlanner:
         
         return trace, costs
 
-    def reconstruct_path(self, trace):
+    def _reconstruct_path(self, trace):
         current = self.goal
 
         if not self.success:
@@ -92,3 +116,4 @@ class PathPlanner:
         path = np.flip(path,axis=0)
 
         return path
+    
