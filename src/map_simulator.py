@@ -45,7 +45,7 @@ class MapSim:
 
         return pedestrian_positions
     
-    def update_grid(self, ped_radius=0.4):
+    def update_grid(self, ped_radius=0.3):
         # Clear the entire grid once
         self.grid.fill(0)
         radius_cells = int(np.ceil(ped_radius / self.cell_size))

@@ -120,23 +120,23 @@ class Simulation:
                 cbar.set_label('A* Cost', rotation=270, labelpad=20)
         
         # Plot optimal path in blue - path is already in meters
-        if self.path is not None and len(self.path) > 1:
-            path_x = [node[0] for node in self.planner.path_s]
-            path_y = [node[1] for node in self.planner.path_s]
-            ax.plot(path_x, path_y, 'red', linewidth=5, alpha=0.9,
-                    zorder=6, label='Optimized Path')
+        # if self.path is not None and len(self.path) > 1:
+        #     path_x = [node[0] for node in self.planner.cfs_path_m]
+        #     path_y = [node[1] for node in self.planner.cfs_path_m]
+        #     ax.plot(path_x, path_y, 'red', linewidth=5, alpha=0.9,
+        #             zorder=6, label='Optimized Path')
             
-            # path_x = [node[0] for node in self.path]
-            # path_y = [node[1] for node in self.path]
-            # ax.plot(path_x, path_y, 'blue', linewidth=5, alpha=0.9,
-            #         zorder=6, label='A* Path')
+        #     # path_x = [node[0] for node in self.path]
+        #     # path_y = [node[1] for node in self.path]
+        #     # ax.plot(path_x, path_y, 'blue', linewidth=5, alpha=0.9,
+        #     #         zorder=6, label='A* Path')
             
-            # Add arrows to show direction
-            for i in range(0, len(self.path)-1, max(1, len(self.path)//10)):
-                dx = self.path[i+1][0] - self.path[i][0]
-                dy = self.path[i+1][1] - self.path[i][1]
-                ax.arrow(self.path[i][0], self.path[i][1], dx*0.3, dy*0.3,
-                        head_width=0.1, head_length=0.1, fc='blue', ec='blue', alpha=0.8)
+        #     # Add arrows to show direction
+        #     for i in range(0, len(self.path)-1, max(1, len(self.path)//10)):
+        #         dx = self.path[i+1][0] - self.path[i][0]
+        #         dy = self.path[i+1][1] - self.path[i][1]
+        #         ax.arrow(self.path[i][0], self.path[i][1], dx*0.3, dy*0.3,
+        #                 head_width=0.1, head_length=0.1, fc='blue', ec='blue', alpha=0.8)
         
         # Mark start and goal points
         if hasattr(self, 'start') and self.start:

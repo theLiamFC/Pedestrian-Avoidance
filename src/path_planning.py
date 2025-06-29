@@ -173,65 +173,97 @@ class PathPlanner:
 
             dir = np.array(p1 - p0)
             length = np.linalg.norm(dir)
-            print(f"length: {length}")
-            print(f"p0: {p0}, p1: {p1}")
+
             unit_dir = dir / length
             p_unit_dir = np.array([-unit_dir[1], unit_dir[0]])
 
-            extension = 1.5
-            p0_x = p0 - length * extension
-            p1_x = p1 + length * extension
+            extension = 1.2
+            p0_x = p0 - unit_dir * length * extension
+            p1_x = p1 + unit_dir * length * extension
 
-            mag = 5
+            mag = 0.8
             spread = np.array([
-                p_unit_dir * length * mag,
-                -p_unit_dir * length * mag,
-                -p_unit_dir * length * mag,
-                p_unit_dir * length * mag,
+                - p_unit_dir * mag, # Bottom left
+                + p_unit_dir * mag, # Bottom right
+                + p_unit_dir * mag, # Top right
+                - p_unit_dir * mag # Top left
             ])
 
             collapsed_vertices = np.array([
-                p0_x,
-                p0_x,
+                p0_x, 
+                p0_x, 
                 p1_x,
-                p1_x
+                p1_x 
             ])
 
             vertices = collapsed_vertices + spread
 
-            beta = 0.9
-            while not self._validate_corridor(vertices, i):
-                vertices = collapsed_vertices + (spread * beta)
+            beta = 0.75
+            stat = self._validate_corridor(vertices, i)
+            while stat != 0:
+                if stat == 0: 
+                    shrink = np.array([beta,beta,1,1]).reshape(4,1) # shrink bottom
+                elif stat == 1: 
+                    shrink = np.array([1,beta,beta,1]).reshape(4,1) # shrink right
+                elif stat == 2: 
+                    shrink = np.array([1,1,beta,beta]).reshape(4,1) # shrink top
+                elif stat == 3: 
+                    shrink = np.array([beta,1,1,beta]).reshape(4,1) # shrink left
+                else: 
+                    shrink = beta * np.array([1,1,1,1]).reshape(4,1) # shrink all
+
+                vertices = collapsed_vertices + spread * shrink
                 beta *= beta
+
+                stat = self._validate_corridor(vertices, i)
 
             corridor[i, :, :] = vertices
 
         return corridor
 
     def _validate_corridor(self, vertices, t):
-        for point in vertices:
-            print(point)
+        '''
+        Ensure that the corridor is within the map and not intersecting with any obstacles
+        '''
+        # Check vertex / obstacle / boundary intersection
+        for i, point in enumerate(vertices):
             x,y = point
-            # import pdb
-            # pdb.set_trace()
+
             cell_x = int(x / self.cell_size)
             cell_y = int(y / self.cell_size)
 
             x_bounds = (0 <= cell_x) and (cell_x < self.map.width_cells)
             y_bounds = (0 <= cell_y) and (cell_y < self.map.height_cells)
-
-
             if not (x_bounds and y_bounds):
-                return False
+                return -1
 
-            # BUG need to check if line intersects with obstacle not just points
-            p_feasible = self.map.grid[cell_y, cell_x, t] < 1 # BUG can only optimize path at one time step
+            p_feasible = self.map.grid[cell_y, cell_x, t] < 1 
 
-
-            if p_feasible:
-                return True
+            if not p_feasible:
+                return -1
             
-            return False
+        # Check edge / obstacle intersection
+        for i in [1,3,2,0]:
+        # for i in range(len(vertices)):
+            start = vertices[i, :]
+            end = vertices[(i+1)%len(vertices), :]
+
+            num_samples = int(np.linalg.norm(end - start) / (self.cell_size / 2))
+            num_samples = max(num_samples, 5)
+
+            for j in range(num_samples+1):
+                alpha = j / num_samples
+                point = start * (1 - alpha) + end * alpha
+
+                x, y = point
+                cell_x = int(x / self.cell_size)
+                cell_y = int(y / self.cell_size)
+
+                if self.map.grid[cell_y, cell_x, t] >= 1:
+                    print(f"edge intersection on edge #{i}")
+                    return i
+            
+        return 0
         
 
     # TESTING PLOT FUNCTIONS
@@ -253,7 +285,13 @@ class PathPlanner:
         self.as_path_m = np.array(self.as_path_m)
         
         # Use your existing corridor construction function
+        start_time = time.perf_counter()
         corridors = self._construct_corridor()
+        end_time = time.perf_counter()
+
+        print("-"*80)
+        print(f"Corridor Generation Time: {end_time - start_time}")
+        print("-"*80)
         
         fig, ax = plt.subplots(figsize=(12, 10))
         
@@ -261,7 +299,7 @@ class PathPlanner:
         if self.map and hasattr(self.map, 'grid') and time_step < self.map.grid.shape[2]:
             for i in range(self.map.height_cells):
                 for j in range(self.map.width_cells):
-                    if self.map.grid[i, j, time_step] > 0.5:  # Obstacle present
+                    if self.map.grid[i, j, time_step] >= 1.0:  # Obstacle present
                         x_start = j * self.cell_size
                         x_end = (j + 1) * self.cell_size
                         y_start = i * self.cell_size

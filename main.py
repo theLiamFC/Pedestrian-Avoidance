@@ -4,15 +4,15 @@ from src.simulation import Simulation
 if __name__ == "__main__":
     width = 15 # meters
     height = 15 # meters
-    cell_size = 0.1 # meters
+    cell_size = 0.2 # meters
     dynamic = False
 
     sim = Simulation(
         width=width, 
         height=height, 
         cell_size=cell_size,
-        seed=26,
-        pedestrians=50,
+        seed=30,
+        pedestrians=40,
         duration=200
     )    
     
