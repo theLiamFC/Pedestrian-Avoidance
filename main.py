@@ -2,31 +2,31 @@ import time
 from src.simulation import Simulation
 
 if __name__ == "__main__":
-    width = 10 # meters
-    height = 10 # meters
+    width = 15 # meters
+    height = 15 # meters
     cell_size = 0.1 # meters
+    dynamic = False
 
     sim = Simulation(
         width=width, 
         height=height, 
         cell_size=cell_size,
         seed=26,
-        pedestrians=20,
-        duration=100
+        pedestrians=50,
+        duration=200
     )    
     
     start_time = time.perf_counter()
     sim.simulate(
-        start=(cell_size/2,cell_size/2), 
-        goal=(width-(cell_size/2),height-(cell_size/2)), 
+        start=(2+cell_size/2,2+cell_size/2), 
+        goal=(width-2-(cell_size/2),height-2-(cell_size/2)), 
+        dynamic=dynamic
     )
     end_time = time.perf_counter()
 
     print("-"*80)
-    print(f"A* Run Time: {end_time - start_time}")
+    print(f"Full Run Time: {end_time - start_time}")
     print("-"*80)
 
-    # sim.plot_path_debug()
-    # sim.animate_path_debug(robot_speed=1.0)
-    # sim.plot_path_comparison()
-    sim.plot_static_path_analysis(time_step=30)
+    if dynamic: sim.animate_path()
+    else: sim.plot_static_path_analysis(time_step=30)

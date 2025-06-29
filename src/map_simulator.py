@@ -1,17 +1,5 @@
 import numpy as np
-from dataclasses import dataclass
-
-# Dataclass to store pedestrian position and velocioty at a given time
-@ dataclass
-class PedestrianSnapshot:
-    pedestrians: np.ndarray
-    velocities: np.ndarray
-
-@dataclass
-class OccupancyGrid:
-    pedestrians: np.ndarray
-    velocities: np.ndarray
-    trajectory: np.ndarray
+from scipy.ndimage import distance_transform_edt
 
 class MapSim:
     def __init__(self, num_pedestrians=20, width=10, height=10, cell_size=0.5, seed=None, steps=100):
@@ -47,10 +35,10 @@ class MapSim:
         
         self.pedestrians = np.floor(self.pedestrians) + 0.5
 
-    def simulate(self, steps=100):
+    def simulate(self, steps=100, dynamic=True):
         pedestrian_positions = np.zeros((steps, self.num_pedestrians, 2))
         for i in range(steps):
-            self.update()
+            if dynamic: self.update()
             pedestrian_positions[i] = self.pedestrians.copy()
 
         self.ped_pos_traj = pedestrian_positions
@@ -75,16 +63,40 @@ class MapSim:
                         for j in range(max(0, center_cell_x - radius_cells), min(self.width_cells, center_cell_x + radius_cells + 1)):
                             cell_center_x = (j + 0.5) * self.cell_size
                             cell_center_y = (i + 0.5) * self.cell_size
-                            ped_x_meters = (x + 0.5) * self.cell_size
-                            ped_y_meters = (y + 0.5) * self.cell_size
+                            ped_x_meters = x * self.cell_size
+                            ped_y_meters = y * self.cell_size
                             distance = np.sqrt((cell_center_x - ped_x_meters)**2 + (cell_center_y - ped_y_meters)**2)
                             
                             if distance <= ped_radius:
                                 self.grid[i, j, k] = 1
+
+        self._create_continuous_grid()
         
         return self.grid
     
+    def _create_continuous_grid(self, max_distance=1.0, time_step=0):        
+        if time_step >= self.grid.shape[2]:
+            time_step = self.grid.shape[2] - 1
+
+        # Move time axis (axis 2) to the front for iteration
+        time_layers = np.moveaxis(self.grid, 2, 0)
+        
+        cost_maps = []
+        for layer in time_layers:            
+            # Compute Euclidean distance transform
+            distances = distance_transform_edt(1 - layer) * self.cell_size
+            
+            # Convert to cost (1 = occupied/close, 0 = far)
+            cost_map = np.maximum(0, 1 - distances / max_distance)
+            cost_map[layer == 1] = 1.0
+            cost_maps.append(cost_map)
+
+        self.grid = np.moveaxis(np.array(cost_maps), 0, 2)
+        
+        return self.grid
+
+
 if __name__ == "__main__":
-    sim = PedestrianSim(num_pedestrians=20, width=10, height=10)
+    sim = MapSim(num_pedestrians=20, width=10, height=10)
     sim.plot()  # Plot initial state
     sim.animate(steps=100, filename='pedestrian_simulation.gif')  # Animate the simulation
