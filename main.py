@@ -4,7 +4,7 @@ from src.simulation import Simulation
 if __name__ == "__main__":
     width = 15 # meters
     height = 15 # meters
-    cell_size = 0.2 # meters
+    cell_size = 0.25 # meters
     dynamic = False
 
     sim = Simulation(
@@ -13,7 +13,7 @@ if __name__ == "__main__":
         cell_size=cell_size,
         seed=30,
         pedestrians=40,
-        duration=200
+        duration=int(20/cell_size)
     )    
     
     start_time = time.perf_counter()
