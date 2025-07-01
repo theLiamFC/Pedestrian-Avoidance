@@ -3,11 +3,17 @@
 2. DONE Implement basic path planning
 3. DONE Consider the future trajectory of pedestrians in path planning
     - Plan paths across time, ie change pedestrian location based on current velocity and distance the robot has traveled
-4. Update grid with continuous weighted values
+4. DONE Update grid with continuous weighted values
     - Prefer paths further from pedestrians
 5. Improve collision checking
     - Consider robots physical boundaries
 6. Optimize trajectory for smooth dynamics
+    - DONE Create a convex feasibles set of corridors
+    - DONE Get CVXPY working to optimize path
+    - Add constraint to vector at current position to ensure continuous motion
+    - Optimize for smooth velocity profile?
+    - Consider other costs such as velocity, acceleration, path length
+    - Look into reducing boot time for CVXPY with parameters
 7. Estimate pedestrians from the robot's perspective
     - EKF -> range sensors
     - create a pedestrian dynamics / measurement model
@@ -19,6 +25,7 @@
     - Randomly changing velocities
     - Maybe take trajectories from a real dataset
 10. Optimize for real runtime
+    - Look into A* variations => D*
 
 # THOUGHTS
 - Consider frequency of different algorithms, path planning might be more computationally intensive and want to run it slower. Maybe it can be flagged though to trigger a new path if it is discovered that a pedestrian might intersect with path

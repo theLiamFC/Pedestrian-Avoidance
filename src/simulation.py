@@ -33,7 +33,7 @@ class Simulation:
         ped_trajectory = self.map.simulate(steps=self.duration, dynamic=dynamic)
         grid = self.map.update_grid(ped_radius=0.4)
 
-        path, trace, costs = self.planner.astar(self.map, start, goal)
+        path, trace, costs = self.planner.astar(self.map, start, goal,plot=True)
 
         self.trace = trace
         self.costs = costs
@@ -73,12 +73,12 @@ class Simulation:
             # Generate colors for each pedestrian
             colors = plt.cm.Reds(np.linspace(0.4, 0.9, self.map.num_pedestrians))
             
-            for ped_idx in range(self.map.num_pedestrians):
-                # Get full trajectory for this pedestrian
-                ped_trajectory = self.pedestrians[:, ped_idx] * self.cell_size
-                ax.plot(ped_trajectory[:, 0], ped_trajectory[:, 1], 
-                        color=colors[ped_idx], alpha=0.6, linewidth=1.5, 
-                        label='Pedestrian Paths' if ped_idx == 0 else "")
+            # for ped_idx in range(self.map.num_pedestrians):
+            #     # Get full trajectory for this pedestrian
+            #     ped_trajectory = self.pedestrians[:, ped_idx] * self.cell_size
+            #     ax.plot(ped_trajectory[:, 0], ped_trajectory[:, 1], 
+            #             color=colors[ped_idx], alpha=0.6, linewidth=1.5, 
+            #             label='Pedestrian Paths' if ped_idx == 0 else "")
             
             # Plot current pedestrian positions
             current_peds = self.pedestrians[time_step] * self.cell_size
@@ -148,7 +148,7 @@ class Simulation:
                     marker='s', zorder=8, label='Goal', edgecolors='black', linewidth=2)
         
         # Formatting
-        ax.set_title(f'Path Planning Analysis (Time Step: {time_step})', fontsize=16, fontweight='bold')
+        ax.set_title(f'A* Path Planning Tree', fontsize=16, fontweight='bold')
         ax.set_xlabel('Width (meters)', fontsize=12)
         ax.set_ylabel('Height (meters)', fontsize=12)
         ax.grid(alpha=0.3)

@@ -19,53 +19,55 @@ class PathPlanner:
 
         self.success = False
 
-    def astar(self, map, start, goal):
+    def astar(self, map, start, goal, plot=False):
         self.map = map
         self.start = tuple(np.round(np.array(start) / self.cell_size).astype(int))
         self.goal = tuple(np.round(np.array(goal) / self.cell_size).astype(int))
 
+        print("-"*80)
+        print("Beginning A*...")
         start_time = time.perf_counter()
         trace, costs = self._astar_cell()
         end_time = time.perf_counter()
-
-        print("-"*80)
-        print(f"A* Run Time: {end_time - start_time}")
+        print(f"Finished with Run Time: {end_time - start_time}")
         print("-"*80)
 
+        print("-"*80)
+        print("Beginning Path Reconstruction...")
         start_time = time.perf_counter()
         as_path_m = self._reconstruct_path(trace) * self.cell_size
         trace_m, costs_m = self._cell2meter(trace, costs)
         end_time = time.perf_counter()
-
-        print("-"*80)
-        print(f"Path Reconstruction Run Time: {end_time - start_time}")
+        print(f"Finished with Run Time: {end_time - start_time}")
         print("-"*80)
 
         self.as_path_m = as_path_m
         self.trace_m = trace_m
         self.costs_m = costs_m
 
-        # self.plot_corridors_on_path(time_step=0)
+        print("-"*80)
+        print("Beginning Corridor Generation...")
+        start_time = time.perf_counter()
+        self.corridor = self._construct_corridor() # BUG !!! freezes for some seeds: 40
+        end_time = time.perf_counter()
+        print(f"Finished with Run Time: {end_time - start_time}")
+        print("-"*80)
 
-        # self._smooth_path_simple()
+        print("-"*80)
+        print("Beginning CFS Path Optimization...")
+        try:
+            start_time = time.perf_counter()
+            self.cfs_path_m = self._optimize_path()
+            if plot: self.plot_corridors_on_path()
+            end_time = time.perf_counter()
+            print(f"Finished with Run Time: {end_time - start_time}")
+            print("-"*80)
 
-        self.cfs_path_m = self._optimize_path()
-        self.as_path_m = self.cfs_path_m
-
-        self.plot_corridors_on_path()
-
-        # start_time = time.perf_counter()
-        # try:
-        #     self.cfs_path_m = self._smooth_path()
-        # except Exception as e:
-        #     print(f"Smoothing failed: {e}")
-        # end_time = time.perf_counter()
-
-        # print("-"*80)
-        # print(f"Path Smoothing Run Time: {end_time - start_time}")
-        # print("-"*80)
-
-        return as_path_m, trace_m, costs_m
+            return self.cfs_path_m, self.trace_m, self.costs_m
+        except Exception as e:
+            print("CFS failed => using A* path")
+            print("-"*80)
+            return as_path_m, trace_m, costs_m
 
     def _cell2meter(self, trace, costs):
         trace_m = {}
@@ -168,76 +170,13 @@ class PathPlanner:
 
         return path
     
-    def _smooth_path_simple(self):
-        """Simplified version for debugging"""
-        n_points = len(self.as_path_m)
-        x = cp.Variable((n_points, 2))
-        
-        # Simple objective: stay close to reference path
-        objective = cp.sum_squares(x - self.as_path_m)
-        
-        # Minimal constraints
-        constraints = [
-            x[0, :] == self.as_path_m[0],  # Fix start
-            x[-1, :] == self.as_path_m[-1]  # Fix end
-        ]
-        
-        # Add only the first corridor constraint for testing
-        if len(self._construct_corridor()) > 0:
-            vertices = self._construct_corridor()[0, :, :]
-            constraints.extend(self._create_polygon_constraints(x[1, :], vertices))
-        
-        problem = cp.Problem(cp.Minimize(objective), constraints)
-        
-        try:
-            problem.solve(solver=cp.OSQP, verbose=True)
-            print(f"Simple problem status: {problem.status}")
-            return x.value if problem.status == cp.OPTIMAL else None
-        except Exception as e:
-            print(f"Simple optimization error: {e}")
-            return None
-
-    def _create_polygon_constraints(self, point, vertices):
-        """Fixed version with proper normal vector calculation"""
-        constraints = []
-        n_vertices = len(vertices)
-        
-        for i in range(n_vertices):
-            v1 = vertices[i]
-            v2 = vertices[(i + 1) % n_vertices]
-            
-            # Edge vector
-            edge = v2 - v1
-            
-            # Normal vector pointing INWARD (critical fix)
-            # For a convex polygon with vertices in counter-clockwise order
-            normal = np.array([-edge[1], edge[0]])  # 90° counter-clockwise rotation
-            
-            # Normalize
-            normal_length = np.linalg.norm(normal)
-            if normal_length > 1e-10:
-                normal = normal / normal_length
-                
-                # Check if normal points inward by testing against polygon center
-                center = np.mean(vertices, axis=0)
-                to_center = center - v1
-                if np.dot(normal, to_center) < 0:
-                    normal = -normal  # Flip if pointing outward
-                
-                # Constraint: normal · (point - v1) <= 0
-                constraints.append(normal @ (point - v1) >= 0)
-        
-        return constraints
-
-    
     def _optimize_path(self):
-        if self.as_path_m is None:
+        if self.as_path_m is None or self.corridor is None:
             raise Exception("No path available to optimize.")
-        
-        safety_corridor = self._construct_corridor()
+
         n = len(self.as_path_m)
         x = cp.Variable((n, 2))
-        weights = [1.0, 10.0] # deviation from path, strain energy
+        weights = [0.1, 1e3] # deviation from path, strain energy
 
         objective = 0
     
@@ -252,35 +191,51 @@ class PathPlanner:
 
         constraints = []
 
-        constraints.append(x[0, :] == self.as_path_m[0]) # make continuous?
+        constraints.append(x[0, :] == self.as_path_m[0])
         constraints.append(x[-1, :] == self.as_path_m[-1])
 
         for i in range(1, n - 1):
-            i = min(i - 1, len(safety_corridor) - 1)
+            i = min(i - 1, len(self.corridor) - 1)
             
             if len(self._construct_corridor()) > 0:
                 vertices = self._construct_corridor()[0, :, :]
-                constraints.extend(self._create_polygon_constraints(x[1, :], vertices))
+                constraints.extend(self._halfspace_constraints(x[1, :], vertices))
 
-        try:
-            problem = cp.Problem(cp.Minimize(objective), constraints)
-            problem.solve(solver=cp.OSQP, verbose=True)
-            
-            if problem.status == cp.OPTIMAL:
-                optimized_path = x.value
-                print(f"Optimization successful! Cost: {problem.value:.4f}")
-                return optimized_path
-            else:
-                print(f"Optimization failed with status: {problem.status}")
-                return self.as_path_m
+        problem = cp.Problem(cp.Minimize(objective), constraints)
+        problem.solve(
+            solver=cp.OSQP,
+            verbose=True,
+            # eps_abs=1e-2, # relaxed tol
+            # eps_rel=1e-2, # relaxed tol
+            # adaptive_rho=True
+        )
+
+        if problem.status == cp.OPTIMAL or cp.OPTIMAL_INACCURATE:
+            optimized_path = x.value
+            return optimized_path
+        else:
+            raise RuntimeError
                 
-        except Exception as e:
-            print(f"Optimization error: {e}")
-            return self.as_path_m
-
-
+    def _halfspace_constraints(self, point, vertices):
+        constraints = []
+        n_vertices = len(vertices)
         
-    def _construct_corridor(self):
+        for i in range(n_vertices):
+            v1 = vertices[i]
+            v2 = vertices[(i + 1) % n_vertices]
+            edge = v2 - v1
+            normal = np.array([-edge[1], edge[0]])
+
+            normal_length = np.linalg.norm(normal)
+            if normal_length > 1e-10:
+                normal = normal / normal_length
+                
+                # Add Half Space Constraint
+                constraints.append(normal @ (point - v1) <= 0)
+        
+        return constraints
+
+    def _construct_corridor(self, threshold=0.85):
         if not self.as_path_m.any():
             raise Exception("Path has not been computed with A*")
         
@@ -317,9 +272,11 @@ class PathPlanner:
 
             vertices = collapsed_vertices + spread
 
-            beta = 0.95 # rate of shrinkage
-            stat = self._validate_corridor(vertices, i)
-            while stat != 0:
+            beta = 0.98 # rate of shrinkage
+            stat = self._validate_corridor(vertices, i, threshold)
+            tries = 0
+            while stat != 0 and tries < 100:
+                tries += 1
                 if stat == 0: 
                     shrink = np.array([beta,beta,1,1]).reshape(4,1) # shrink bottom
                 elif stat == 1: 
@@ -334,13 +291,15 @@ class PathPlanner:
                 vertices = collapsed_vertices + spread * shrink
                 beta *= beta
 
-                stat = self._validate_corridor(vertices, i)
+                stat = self._validate_corridor(vertices, i, threshold)
 
             corridor[i, :, :] = vertices
 
+        self.corridor = corridor
+
         return corridor
 
-    def _validate_corridor(self, vertices, t):
+    def _validate_corridor(self, vertices, t, threshold=1.0):
         '''
         Ensure that the corridor is within the map and not intersecting with any obstacles
         '''
@@ -356,19 +315,21 @@ class PathPlanner:
             if not (x_bounds and y_bounds):
                 return -1
 
-            p_feasible = self.map.grid[cell_y, cell_x, t] < 1 
+            p_feasible = self.map.grid[cell_y, cell_x, t] < threshold 
 
             if not p_feasible:
                 return -1
             
         # Check edge / obstacle intersection
+        # edge_order = [0, 1, 2, 3]
+        # np.random.shuffle(edge_order)
+        # for i in edge_order:
         for i in [1,3,2,0]:
-        # for i in range(len(vertices)):
             start = vertices[i, :]
             end = vertices[(i+1)%len(vertices), :]
 
             num_samples = int(np.linalg.norm(end - start) / (self.cell_size / 2))
-            num_samples = max(num_samples, 5)
+            num_samples = max(num_samples, 10)
 
             for j in range(num_samples+1):
                 alpha = j / num_samples
@@ -378,7 +339,7 @@ class PathPlanner:
                 cell_x = int(x / self.cell_size)
                 cell_y = int(y / self.cell_size)
 
-                if self.map.grid[cell_y, cell_x, t] >= 1:
+                if self.map.grid[cell_y, cell_x, t] >= threshold:
                     return i
             
         return 0
@@ -404,7 +365,7 @@ class PathPlanner:
         
         # Use your existing corridor construction function
         start_time = time.perf_counter()
-        corridors = self._construct_corridor()
+        corridors = self.corridor
         end_time = time.perf_counter()
 
         print("-"*80)
@@ -437,26 +398,31 @@ class PathPlanner:
             vertices = corridor_data.reshape(4, 2)
             
             # Create polygon patch
-            polygon = patches.Polygon(vertices, closed=True, 
-                                    fill=True, alpha=0.3, 
-                                    edgecolor='red', facecolor='orange', 
-                                    linewidth=2, linestyle='--')
+            if i==0:
+                polygon = patches.Polygon(vertices, closed=True, 
+                                        fill=True, alpha=0.3, 
+                                        edgecolor='red', facecolor='orange', 
+                                        linewidth=2, linestyle='--', label='Safety Corridor')
+            else:
+                polygon = patches.Polygon(vertices, closed=True, 
+                                        fill=True, alpha=0.3, 
+                                        edgecolor='red', facecolor='orange', 
+                                        linewidth=2, linestyle='--')
             ax.add_patch(polygon)
         
         # Plot the original A* path
         if len(self.as_path_m) > 1:
             path_x = [p[0] for p in self.as_path_m]
             path_y = [p[1] for p in self.as_path_m]
-            ax.plot(path_x, path_y, 'bo-', linewidth=3, markersize=8, 
+            ax.plot(path_x, path_y, 'b', linewidth=4, markersize=8, 
                 label='A* Path', alpha=0.8)
-            
-            # Add direction arrows
-            for i in range(0, len(self.as_path_m)-1, max(1, len(self.as_path_m)//8)):
-                dx = self.as_path_m[i+1][0] - self.as_path_m[i][0]
-                dy = self.as_path_m[i+1][1] - self.as_path_m[i][1]
-                ax.arrow(self.as_path_m[i][0], self.as_path_m[i][1], 
-                        dx*0.3, dy*0.3, head_width=0.15, head_length=0.15, 
-                        fc='blue', ec='blue', alpha=0.8)
+                
+        # Plot the original A* path
+        if len(self.cfs_path_m) > 1:
+            path_x = [p[0] for p in self.cfs_path_m]
+            path_y = [p[1] for p in self.cfs_path_m]
+            ax.plot(path_x, path_y, 'r', linewidth=4, markersize=8, 
+                label='CFS Path', alpha=0.8)
         
         # Mark start and goal points
         if len(self.as_path_m) > 0:
@@ -473,7 +439,7 @@ class PathPlanner:
         # Formatting
         ax.set_xlabel('X (meters)', fontsize=12)
         ax.set_ylabel('Y (meters)', fontsize=12)
-        ax.set_title(f'A* Path with Convex Feasible Set Corridors (Time Step: {time_step})', 
+        ax.set_title(f'Optimized A* Path Using Convex Feasible Set Corridors', 
                     fontsize=14, fontweight='bold')
         ax.grid(True, alpha=0.3)
         ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left')

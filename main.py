@@ -4,15 +4,15 @@ from src.simulation import Simulation
 if __name__ == "__main__":
     width = 15 # meters
     height = 15 # meters
-    cell_size = 0.25 # meters
+    cell_size = 0.1 # meters
     dynamic = False
 
     sim = Simulation(
         width=width, 
         height=height, 
         cell_size=cell_size,
-        seed=30,
-        pedestrians=40,
+        seed=26,
+        pedestrians=26,
         duration=int(20/cell_size)
     )    
     
@@ -25,7 +25,7 @@ if __name__ == "__main__":
     end_time = time.perf_counter()
 
     print("-"*80)
-    print(f"Full Run Time: {end_time - start_time}")
+    print(f"Total Run Time: {end_time - start_time}")
     print("-"*80)
 
     if dynamic: sim.animate_path()

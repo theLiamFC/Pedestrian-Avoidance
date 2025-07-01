@@ -52,6 +52,9 @@ class MapSim:
         
         # Process all time steps
         for k in range(min(len(self.ped_pos_traj), self.steps)):
+            center = int(self.width_cells / 2)
+            obstacle = int(self.width_cells / 10)
+            self.grid[center-obstacle:center+obstacle,center-obstacle:center+obstacle,k] = 1
             snapshot = self.ped_pos_traj[k]
             for ped in snapshot:
                 x, y = ped
