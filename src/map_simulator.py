@@ -35,17 +35,14 @@ class MapSim:
         
         self.pedestrians = np.floor(self.pedestrians) + 0.5
 
-    def simulate(self, steps=100, dynamic=True):
+    def simulate(self, steps=100, ped_radius=5, dynamic=True):
         pedestrian_positions = np.zeros((steps, self.num_pedestrians, 2))
         for i in range(steps):
             if dynamic: self.update()
             pedestrian_positions[i] = self.pedestrians.copy()
 
         self.ped_pos_traj = pedestrian_positions
-
-        return pedestrian_positions
     
-    def update_grid(self, ped_radius=0.3):
         # Clear the entire grid once
         self.grid.fill(0)
         radius_cells = int(np.ceil(ped_radius / self.cell_size))
@@ -75,7 +72,7 @@ class MapSim:
 
         self._create_continuous_grid()
         
-        return self.grid
+        return pedestrian_positions, self.grid        
     
     def _create_continuous_grid(self, max_distance=1.0, time_step=0):        
         if time_step >= self.grid.shape[2]:

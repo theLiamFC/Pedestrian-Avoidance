@@ -1,6 +1,7 @@
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.animation as animation
+import time
 
 from src.map_simulator import MapSim
 from src.path_planning import PathPlanner
@@ -11,28 +12,31 @@ class Simulation:
             width, 
             height, 
             cell_size, 
-            seed=26, 
+            seed=26,
             pedestrians=20,
-            duration=100,
+            duration=100
         ):
         self.width = width
         self.height = height
         self.cell_size = cell_size
         self.duration = duration
 
-        self.map = MapSim(num_pedestrians=pedestrians, width=self.width, height=self.height, cell_size=self.cell_size, seed=seed, steps=self.duration)
-        self.planner = PathPlanner(cell_size=self.cell_size)
-
-        self.trace = None
-        self.costs = None
-        self.grid = None
-        self.pedestrians = None
-        self.path = None
+        self.map = MapSim(
+            width=self.width, 
+            height=self.height, 
+            cell_size=self.cell_size, 
+        )
+        self.planner = PathPlanner(
+            cell_size=self.cell_size
+        )
+        self.num_pedestrians = pedestrians
+        np.random.seed(seed)
 
     def simulate(self, start, goal, dynamic=True):
-        ped_trajectory = self.map.simulate(steps=self.duration, dynamic=dynamic)
-        grid = self.map.update_grid(ped_radius=0.4)
+        # Compute map for all time
+        ped_trajectory, grid = self.map.simulate(steps=self.duration, ped_radius=0.4, dynamic=dynamic)
 
+        # Plan path from start to goal
         path, trace, costs = self.planner.astar(self.map, start, goal,plot=True)
 
         self.trace = trace
@@ -40,9 +44,6 @@ class Simulation:
         self.path = path
         self.grid = grid
         self.pedestrians = ped_trajectory
-
-        # import pdb
-        # pdb.set_trace()
 
     def plot_static_path_analysis(self, time_step=0):
         """
@@ -215,6 +216,12 @@ class Simulation:
                 path_y = [node[1] for node in self.path]
                 ax.plot(path_x, path_y, 'yellow', linewidth=4, alpha=0.7,
                     zorder=4, label='Planned Path')
+                
+            if self.planner.as_path_m is not None and len(self.planner.as_path_m) > 1:
+                path_x = [node[0] for node in self.planner.as_path_m]
+                path_y = [node[1] for node in self.planner.as_path_m]
+                ax.plot(path_x, path_y, 'grey', linewidth=4, alpha=0.7,
+                    zorder=4, label='A Star Path')
             
             if self.path is not None and len(self.path) > 0:
                 # Robot moves one step per time frame
