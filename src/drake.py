@@ -1,3 +1,4 @@
+import os
 import numpy as np
 from pydrake.all import (
     AddMultibodyPlantSceneGraph,
@@ -34,7 +35,7 @@ class PathFollowingController(LeafSystem):
     def __init__(self, plant, path, wheel_base, wheel_radius):
         LeafSystem.__init__(self)
         self._plant = plant
-        self._plant_context = plant.CreateDefaultContext()
+        self._plant_context = None  # To be initialized lazily.
         self.path = path
         self.wheel_base = wheel_base
         self.wheel_radius = wheel_radius
@@ -54,7 +55,7 @@ class PathFollowingController(LeafSystem):
 
         # Declare input port for the plant's state
         self.state_input_port = self.DeclareVectorInputPort(
-            "plant_state", self._plant.num_continuous_states()
+            "plant_state", 17
         )
 
         # Declare output port for the torques
@@ -68,6 +69,10 @@ class PathFollowingController(LeafSystem):
 
     def CalcOutputTorques(self, context, output):
         # --- 1. Get Robot State ---
+        # Lazy initialization of the plant context.
+        if self._plant_context is None:
+            self._plant_context = self._plant.CreateDefaultContext()
+
         plant_state = self.state_input_port.Eval(context)
         self._plant.SetPositionsAndVelocities(self._plant_context, plant_state)
         
@@ -112,8 +117,7 @@ class PathFollowingController(LeafSystem):
         v_left = v - (omega * self.wheel_base / 2)
         v_right = v + (omega * self.wheel_base / 2)
 
-        # --- 5. Convert to Wheel Torques (Simple P-controller on velocity) ---
-        # This is a simplification. A full PID on velocity would be more robust.
+        # --- 5. Convert to Wheel Torques (PID controller on velocity) ---
         # We need wheel angular velocities: v = r * w => w = v / r
         w_left_desired = v_left / self.wheel_radius
         w_right_desired = v_right / self.wheel_radius
@@ -123,10 +127,34 @@ class PathFollowingController(LeafSystem):
         right_joint = self._plant.GetJointByName("right_wheel_joint")
         w_left_current = left_joint.get_angular_rate(self._plant_context)
         w_right_current = right_joint.get_angular_rate(self._plant_context)
+        
+        # Get PID state variables from discrete state
+        left_vel_integral = discrete_state[2]
+        left_vel_prev_error = discrete_state[3]
+        right_vel_integral = discrete_state[4]
+        right_vel_prev_error = discrete_state[5]
 
-        # Simple P-control for torque
-        torque_left = self.kp_v * (w_left_desired - w_left_current)
-        torque_right = self.kp_v * (w_right_desired - w_right_current)
+        # Calculate errors
+        error_left = w_left_desired - w_left_current
+        error_right = w_right_desired - w_right_current
+
+        # Update integrals
+        left_vel_integral += error_left * dt
+        right_vel_integral += error_right * dt
+
+        # Calculate derivatives
+        derivative_left = (error_left - left_vel_prev_error) / dt
+        derivative_right = (error_right - right_vel_prev_error) / dt
+
+        # PID control for torque
+        torque_left = self.kp_v * error_left + self.ki_v * left_vel_integral + self.kd_v * derivative_left
+        torque_right = self.kp_v * error_right + self.ki_v * right_vel_integral + self.kd_v * derivative_right
+
+        # Update discrete state for next iteration
+        # Drake's BasicVector does not support slice assignment directly.
+        # We must get a mutable numpy view of the data to perform a slice update.
+        state_values = discrete_state.get_mutable_value()
+        state_values[2:6] = [left_vel_integral, error_left, right_vel_integral, error_right]
 
         output.SetFromVector([torque_left, torque_right])
 
@@ -152,16 +180,19 @@ class DrakeSimulation:
             self.builder, time_step=0.001
         )
 
+        # 1. Add all physical components to the plant
         self._add_ground()
         for i in range(self.num_obstacles):
             self._add_obstacle(i)
         self._add_diff_drive_robot()
 
-        # Finalize the plant and build the diagram
+        # 2. Finalize the plant. This is a crucial step.
         self.plant.Finalize()
+
+        # 3. Add systems that depend on the finalized plant (like the controller).
         self._setup_control()
 
-        # Add the visualizer
+        # 4. Add the visualizer and build the final diagram.
         MeshcatVisualizer.AddToBuilder(self.builder, self.scene_graph, self.meshcat)
 
         self.diagram = self.builder.Build()
@@ -328,5 +359,7 @@ class DrakeSimulation:
 if __name__ == "__main__":
     print("Starting Drake simulation...")
     print("A Meshcat window should open in your browser.")
+    # This block is now just for testing the DrakeSimulation class directly.
+    # The main entry point is now main.py.
     sim = DrakeSimulation()
     sim.run(duration=20.0)

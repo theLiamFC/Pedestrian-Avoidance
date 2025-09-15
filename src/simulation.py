@@ -5,6 +5,7 @@ import time
 
 from src.map_simulator import MapSim
 from src.path_planning import PathPlanner
+from src.ekf import EKF
 
 class Simulation:
     def __init__(
@@ -14,12 +15,15 @@ class Simulation:
             cell_size, 
             seed=26,
             pedestrians=20,
-            duration=100
+            duration=100,
+            deltaT=0.1,
         ):
         self.width = width
         self.height = height
         self.cell_size = cell_size
         self.duration = duration
+        self.deltaT = deltaT,
+        self.steps = duration // deltaT
 
         self.map = MapSim(
             width=self.width, 
@@ -35,6 +39,30 @@ class Simulation:
     def simulate(self, start, goal, dynamic=True):
         # Compute map for all time
         ped_trajectory, grid = self.map.simulate(steps=self.duration, ped_radius=0.4, dynamic=dynamic)
+
+        ekf = EKF()
+
+        loc = start
+        global_path = np.zeros((self.steps, 3)) # [[x, y, theta]]
+        for i in self.steps:
+            # perception
+            # estimate local pedestrian positions from map
+            if i % (0.1 * 1 / self.deltaT) == 0:
+                meas_pedestrians = self.map.sense(step=i, loc=loc, radius=1)
+                est_pedestrians = ekf.update(meas_pedestrians) # what happens to pedestrians that leave or enter?
+
+            # planning
+            # generate APF, planning (A* or gradient descent or MPC or DWA)
+            if i % (0.2 * 1 / self.deltaT) == 0:
+                path = self.planner.astar(est_pedestrians, loc, goal)
+                global_path[i:,:] = path
+                path_i = 0
+
+            # control
+            # follow path
+            loc = path[path_i]
+            path_i += 1
+
 
         # Plan path from start to goal
         path, trace, costs = self.planner.astar(self.map, start, goal,plot=True)

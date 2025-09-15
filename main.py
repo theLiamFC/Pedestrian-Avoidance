@@ -1,5 +1,7 @@
 import argparse
 import time
+import os
+import webbrowser
 from src.simulation import Simulation
 from src.drake import DrakeSimulation
 
@@ -20,6 +22,7 @@ if __name__ == "__main__":
         print("Starting Drake diff-drive simulation...")
         print("A Meshcat window should open in your browser.")
         sim = DrakeSimulation(width=15, height=15)
+
         sim.run(duration=100.0)
 
     elif args.basic:
@@ -35,7 +38,7 @@ if __name__ == "__main__":
             cell_size=cell_size,
             seed=26,
             pedestrians=26,
-            duration=int(20/cell_size)
+            duration=10             # seconds
         )    
         
         start_time = time.perf_counter()
