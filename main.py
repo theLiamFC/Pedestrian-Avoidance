@@ -30,7 +30,7 @@ if __name__ == "__main__":
         width = 15  # meters
         height = 15  # meters
         cell_size = 0.2  # meters
-        dynamic = False
+        dynamic = True
 
         sim = Simulation(
             width=width, 
@@ -38,7 +38,7 @@ if __name__ == "__main__":
             cell_size=cell_size,
             seed=26,
             pedestrians=26,
-            duration=10             # seconds
+            duration=100             # seconds
         )    
         
         start_time = time.perf_counter()

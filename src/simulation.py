@@ -5,7 +5,8 @@ import time
 
 from src.map_simulator import MapSim
 from src.path_planning import PathPlanner
-from src.ekf import EKF
+from src.multi_target_ekf import MultiTargetEKF as MTEKF
+from src.apf import gen_apf
 
 class Simulation:
     def __init__(
@@ -15,7 +16,7 @@ class Simulation:
             cell_size, 
             seed=26,
             pedestrians=20,
-            duration=100,
+            duration=10,
             deltaT=0.1,
         ):
         self.width = width
@@ -23,55 +24,85 @@ class Simulation:
         self.cell_size = cell_size
         self.duration = duration
         self.deltaT = deltaT,
-        self.steps = duration // deltaT
+        self.steps = int(duration // deltaT)
 
         self.map = MapSim(
             width=self.width, 
             height=self.height, 
             cell_size=self.cell_size, 
         )
+        self.mFilter = self._init_filter()
         self.planner = PathPlanner(
             cell_size=self.cell_size
         )
         self.num_pedestrians = pedestrians
         np.random.seed(seed)
 
-    def simulate(self, start, goal, dynamic=True):
-        # Compute map for all time
-        ped_trajectory, grid = self.map.simulate(steps=self.duration, ped_radius=0.4, dynamic=dynamic)
+    def _init_filter(self):
+        # EKF parameters
+        INIT_COV = np.diag([0.5, 0.5, 0.1, 0.1])**2
+        PROC_NOISE_STD = [0.1, 0.1, 0.05, 0.01]  # x, y, theta, v
+        PROC_NOISE_COV = np.diag([s**2 for s in PROC_NOISE_STD])
+        MEAS_NOISE_STD = [0.5, 0.5]  # x, y
+        MEAS_NOISE_COV = np.diag([s**2 for s in MEAS_NOISE_STD])
+        ASSOCIATION_THRESH = 3.0 # norm value for matching targets to measurements
+        MISS_THRESH = 5 # num missed steps before removing target
 
-        ekf = EKF()
+        # Dynamics and Measurement functions (same as in ekf.py example)
+        def dynamics_fn(state, u, dt):
+            x, y, theta, v = state.flatten()
+            x_next = x + v * np.cos(theta) * dt
+            y_next = y + v * np.sin(theta) * dt
+            theta_next = theta
+            v_next = v
+            return np.array([x_next, y_next, theta_next, v_next]).reshape(4, 1)
+
+        def measurement_fn(state):
+            return np.array([state[0], state[1]]).reshape(2, 1)
+
+        def A_matrix_fn(state, u, dt):
+            _, _, theta, v = state.flatten()
+            return np.array([
+                [1, 0, -v * np.sin(theta) * dt, np.cos(theta) * dt],
+                [0, 1, v * np.cos(theta) * dt, np.sin(theta) * dt],
+                [0, 0, 1, 0],
+                [0, 0, 0, 1]
+            ])
+
+        def C_matrix_fn(state):
+            return np.array([
+                [1, 0, 0, 0],
+                [0, 1, 0, 0]
+            ])
+
+        # Initialize MultiTargetEKF
+        mtekf = MTEKF(
+            INIT_COV, PROC_NOISE_COV, MEAS_NOISE_COV,
+            dynamics_fn, A_matrix_fn, measurement_fn, C_matrix_fn,
+            deltaT=self.deltaT, association_thresh=ASSOCIATION_THRESH, miss_thresh=MISS_THRESH
+        )
+
+        return mtekf
+
+    def simulate(self, start, goal, dynamic=True):
+        # Compute map for all time, assume static map is known
+        static_grid = self.map.build(steps=self.steps, ped_radius=0.4, dynamic=dynamic)
 
         loc = start
         global_path = np.zeros((self.steps, 3)) # [[x, y, theta]]
         for i in self.steps:
-            # perception
-            # estimate local pedestrian positions from map
-            if i % (0.1 * 1 / self.deltaT) == 0:
-                meas_pedestrians = self.map.sense(step=i, loc=loc, radius=1)
-                est_pedestrians = ekf.update(meas_pedestrians) # what happens to pedestrians that leave or enter?
+            if global_path[i] == goal:
+                self.path = global_path
+                break
 
-            # planning
-            # generate APF, planning (A* or gradient descent or MPC or DWA)
-            if i % (0.2 * 1 / self.deltaT) == 0:
-                path = self.planner.astar(est_pedestrians, loc, goal)
-                global_path[i:,:] = path
-                path_i = 0
+            # Perception
+            meas_pedestrians = self.map.sense(step=i, loc=global_path[i], radius=1)
+            # est_pedestrians = self.mFilter.update(meas_pedestrians)
 
-            # control
-            # follow path
-            loc = path[path_i]
-            path_i += 1
-
-
-        # Plan path from start to goal
-        path, trace, costs = self.planner.astar(self.map, start, goal,plot=True)
-
-        self.trace = trace
-        self.costs = costs
-        self.path = path
-        self.grid = grid
-        self.pedestrians = ped_trajectory
+            # Planning
+            apf = gen_apf(start, static_grid, meas_pedestrians)
+            path = self.planner.astar_real(apf, global_path[i], goal)
+            global_path[i:,:] = path
 
     def plot_static_path_analysis(self, time_step=0):
         """

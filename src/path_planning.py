@@ -4,20 +4,106 @@ from scipy.optimize import minimize
 from queue import PriorityQueue
 import cvxpy as cp
 from scipy.spatial.distance import cdist
+import matplotlib.pyplot as plt
+import matplotlib.patches as patches
 
 class PathPlanner:
     def __init__(self, cell_size=0.5):
-        self.cell_size = cell_size
-        self.start = None
-        self.goal = None
-        self.map = None
+        # Mapping
+        self.width = None           # meters
+        self.height = None          # meters
+        self.start = None           # (x, y, theta, v) meters
+        self.goal = None            # (x, y, theta, v) meters
+        self.map = None             # MapSim object
+        self.cell_size = cell_size  # meters / cell
 
-        self.as_path_m = None
-        self.trace_m = None
-        self.costs_m = None
-        self.cfs_path_m = None
+        # Results
+        self.as_path_m = None       # a star path, meters
+        self.trace_m = None         # a star trace, meters
+        self.costs_m = None         # costs, meters
+        self.cfs_path_m = None      # convex feasible set path, meters
+
+        self.success = False        # true if feasible path found
+
+    def astar_real(
+            self, 
+            apf_grid,
+            start, goal
+        ):
+        """
+        Find best path using A* method with artificial potential field and simulated target measurements.
+        """
+        assert start.shape == goal.shape, "Start and goal state mismatch"
+
+        # Remove velocities from states
+        start = tuple(np.array(start[0:2]))
+        goal = tuple(np.array(goal[0:2]))
+
+        
+        frontier = PriorityQueue()
+        frontier.put((0, start))  # (priority, position)
+        trace = {}
+        costs = {}
+        trace[start] = None
+        costs[start] = 0
 
         self.success = False
+
+        def _cost(a,b, apf):
+            return np.linalg.norm(np.array(a) - np.array(b)) + apf[b[1],b[0]]
+        
+        def _neighbors(position, grid):
+            neighbors = []
+            directions = [
+                (-1, 1), (0, 1), (1, 1),
+                (-1, 0), (0, 0), (1, 0),
+                (-1, -1), (0, -1), (1, -1)
+            ]
+
+            for (dx, dy) in directions:
+                new_neighbor = np.array(position) + np.array([dx, dy])
+
+                if (0 <= new_neighbor[0] < grid.shape[0] and 0 <= new_neighbor[1] < grid.shape[1]):
+                    if grid[int(new_neighbor[1]), int(new_neighbor[0])] < 1:
+                        neighbors.append(tuple(new_neighbor))
+
+            return neighbors
+        
+        while not frontier.empty():
+            _, current = frontier.get()
+            
+            if current == goal:
+                self.success = True
+                break
+            
+            for new_neighbor in _neighbors(current, apf_grid):
+                new_cost = costs[current] + np.linalg.norm(np.array(current) - np.array(new_neighbor)) + apf_grid[new_neighbor[1],new_neighbor[0]]
+                
+                if new_neighbor not in costs or new_cost < costs[new_neighbor]:
+                    costs[new_neighbor] = new_cost
+                    priority = new_cost + np.linalg.norm(np.array(new_neighbor) - np.array(goal))
+
+                    frontier.put((priority, new_neighbor))
+                    trace[new_neighbor] = current
+
+        def _reconstruct_path(trace):
+            if not self.success:
+                raise Exception("Goal not found by A Star")
+            
+            if self.success:
+                current = goal
+
+            path = np.array(current)
+            
+            while current != start:
+                current = trace[current]
+                path = np.vstack([path, current])
+            path = np.vstack([path, start])
+            path = np.flip(path,axis=0)
+
+            return path
+        
+        return _reconstruct_path(trace)
 
     def astar(self, map, start, goal, plot=False):
         self.map = map
@@ -92,7 +178,6 @@ class PathPlanner:
         
         return trace_m, costs_m
 
-
     def _get_neighbors(self, position, t):
         neighbors = []
         directions = [
@@ -110,14 +195,21 @@ class PathPlanner:
 
         return neighbors
     
-    def _get_cost(self, a, b, t):
+    def _get_cost(self, a, b, t, apf):
         distance_cost = np.linalg.norm(np.array(a) - np.array(b))
         pedestrian_proximity_cost = (1.2*self.map.grid[b[1],b[0],t])**2
+        apf_cost = apf[b[1],b[0]]
+
+        return distance_cost + apf_cost
 
         return distance_cost + pedestrian_proximity_cost
     
     def _astar_cell(self):
         self.success = False
+
+        apf_time = np.zeros(self.map.grid.shape)
+        for t in range(self.map.grid.shape[2]):
+            apf_time[:,:,t] = self._gen_apf(self.map.grid[:,:,t], self.map.ped_pos_traj[t])
         
         frontier = PriorityQueue()
         frontier.put((0, self.start, 0))  # (priority, position, time)
@@ -141,13 +233,13 @@ class PathPlanner:
             next_time = min(current_time + 1, self.map.steps - 1)
             
             for new_neighbor in self._get_neighbors(current, next_time):
-                new_cost = costs[current] + self._get_cost(current, new_neighbor, next_time)
+                new_cost = costs[current] + self._get_cost(current, new_neighbor, next_time, apf_time[:,:,next_time])
                 new_time = next_time
                 
                 if new_neighbor not in costs or new_cost < costs[new_neighbor]:
                     costs[new_neighbor] = new_cost
                     times[new_neighbor] = new_time
-                    priority = new_cost + self._get_cost(new_neighbor, self.goal, new_time)
+                    priority = new_cost + self._get_cost(new_neighbor, self.goal, new_time,  apf_time[:,:,next_time])
 
                     frontier.put((priority, new_neighbor, new_time))
                     trace[new_neighbor] = current
@@ -176,7 +268,7 @@ class PathPlanner:
 
         n = len(self.as_path_m)
         x = cp.Variable((n, 2))
-        weights = [0.1, 1e3] # deviation from path, strain energy
+        weights = [1, 10] # deviation from path, strain energy
 
         objective = 0
     
@@ -344,6 +436,63 @@ class PathPlanner:
             
         return 0
         
+    def _gen_apf(self, start, grid, target_list, target_buffer=3):
+        """
+        Generate an artificial potential field of grid size where target_list contains states
+        of targets to avoid. Final APF is normalized between [0,1].
+        """
+        # APF parameters
+        alpha_s = 0.5       # log for force field, higher => tighter to obstacle
+        alpha_d = 0.5       # log for force field, higher => tighter to obstacle
+        beta_s = 5.0        # max distance before 0 apf
+        beta_d = 50.0       # max distance before 0 apf
+        power = 3           # power of sin curve, higher => tighter theta
+        speed_mult = 0.2    # alters effect of speed on dynamic field
+
+        # Current robot state
+        rx, ry, rvx, rvy = start
+        r_speed = np.linalg.norm([rvx, rvy])
+
+        # Grid initialization
+        apf = np.zeros((grid.shape[0], grid.shape[1]))
+        X, Y = np.meshgrid(np.arange(grid.shape[1]), np.arange(grid.shape[0]))
+
+        for target in target_list:
+            if 0 <= target[0] < grid.shape[1] and 0 <= target[1] < grid.shape[0]:
+                # Target state
+                tx, ty, tvx, tvy = target
+                t_speed = np.linalg.norm([tvx, tvy])
+                t_theta = np.arctan2(tvy, tvx)
+
+                # Grid point values
+                g_vec_x = rx - X
+                g_vec_y = ry - Y
+                g_vec_norm = np.sqrt(g_vec_x**2 + g_vec_y**2)
+                g_vec_norm = np.where(g_vec_norm == 0, 1e-6, g_vec_norm)
+                g_vel_x = r_speed * g_vec_x / g_vec_norm
+                g_vel_y = r_speed * g_vec_y / g_vec_norm
+
+                # Relative values
+                rel_vel_x = g_vel_x - tvx
+                rel_vel_y = g_vel_y - tvy
+                rel_speed = np.sqrt(rel_vel_x**2 + rel_vel_y**2)
+                rel_dist_x = tx - X
+                rel_dist_y = ty - Y
+                rel_dist = np.maximum(np.sqrt(rel_dist_x**2 + rel_dist_y**2), 1)
+                rel_theta = np.arctan2(rel_dist_y, rel_dist_x)
+
+                # Dynamic field
+                if t_speed > 0.0:
+                    rel_mult = np.exp(speed_mult * rel_speed)
+                    dynamic_field = rel_mult * np.log(rel_dist / (beta_d)) / np.log(alpha_d) * np.maximum(0, np.sin((rel_theta - t_theta - np.pi/2)))**power
+                    apf += np.clip(dynamic_field / np.max(dynamic_field),0,1)
+
+                # Static field
+                buffer_dist = np.maximum(rel_dist-target_buffer, 1e-2)
+                static_field = np.log((buffer_dist) / beta_s) / np.log(alpha_s)
+                apf += np.clip(static_field / np.max(static_field),0,1)
+
+        return np.clip(apf, 0, 1)
 
     # TESTING PLOT FUNCTIONS
     def plot_corridors_on_path(self, time_step=0):
@@ -353,8 +502,6 @@ class PathPlanner:
         Args:
             time_step: Which time step to show obstacles for
         """
-        import matplotlib.pyplot as plt
-        import matplotlib.patches as patches
         
         if self.as_path_m is None:
             print("No A* path available. Run astar() first.")
@@ -455,3 +602,52 @@ class PathPlanner:
         
         print(f"Plotted {len(corridors)} corridors")
         print(f"Corridor validation status for time step {time_step}")
+
+
+if __name__ == "__main__":
+    import matplotlib.pyplot as plt
+
+    o_grid = np.zeros((100,100))
+
+    ths = 3 # target half size
+    target_list = np.array([[25,25,0,0],
+                            [25,75,0,0],
+                            [75,75,0,0],
+                            [75,25,0,0]])
+    # target_list = np.array([[50,50,0,0]])
+    
+    for t in target_list:
+        o_grid[t[0]-ths:t[0]+ths,t[1]-ths:t[1]+ths] = 1
+
+    planner = PathPlanner(cell_size=1)
+
+    r_pos = np.array([50,40,0,0])
+    win = 60
+
+    target_list_off = target_list.copy()
+    target_list_off[:,0:2] = target_list_off[:,0:2] - r_pos[0:2] + win//2
+    r_pos_off = r_pos.copy()
+    r_pos_off[0:2] = r_pos_off[0:2] - win//2
+
+    o_grid_sect = o_grid[r_pos[1]-win//2:r_pos[1]+win//2,r_pos[0]-win//2:r_pos[0]+win//2]
+    apf_sect = planner._gen_apf(r_pos, o_grid_sect, target_list_off, ths)
+
+    # plt.imshow(o_grid, origin='lower')
+    # plt.show()
+    # plt.imshow(o_grid_sect, origin='lower')
+    # plt.show()
+
+    goal = np.array([75,60,0,0])
+    path, trace, costs = planner.astar_real(o_grid_sect, apf_sect, r_pos_off[0:2], r_pos, goal)
+
+    fig, ax = plt.subplots(figsize=(8, 8))
+
+    ax.imshow(apf_sect, origin='lower')
+
+    path_x = [p[0] for p in path]
+    path_y = [p[1] for p in path]
+    ax.plot(path_x, path_y, 'b', linewidth=4, markersize=8, 
+        label='A* Path', alpha=0.8)
+    plt.show()
+
+    print(path)
